@@ -39,3 +39,6 @@ coverage/
 # Misc
 *.tsbuildinfo
 .eslintcache
+
+# Local database migration tools, credentials and backups
+.migration/
