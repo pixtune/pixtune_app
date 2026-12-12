@@ -31,6 +31,27 @@ export function DashboardPage() {
   const [repeatActive, setRepeatActive] = useState(false)
   const [aiModeration, setAiModeration] = useState(true)
   const [mobilePlayerExpanded, setMobilePlayerExpanded] = useState(false)
+  const [diagCopied, setDiagCopied] = useState(false)
+
+  async function copyDiagnose() {
+    try {
+      const report = await diagnose()
+      try {
+        await navigator.clipboard.writeText(report)
+      } catch {
+        const ta = document.createElement('textarea')
+        ta.value = report
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        ta.remove()
+      }
+      setDiagCopied(true)
+      window.setTimeout(() => setDiagCopied(false), 3000)
+    } catch {
+      // O relatório é apenas diagnóstico; a reprodução continua sem ele.
+    }
+  }
 
   const {
     track: currentTrack,
@@ -42,6 +63,7 @@ export function DashboardPage() {
     durationMs,
     error: playerError,
     needsAudioActivation,
+    diagnose,
     togglePlay,
     next: playNext,
     previous: playPrevious,
@@ -483,6 +505,25 @@ export function DashboardPage() {
                 {volume}%
               </span>
             </div>
+
+            {playerError && (
+              <p className="text-caption text-pixtune-danger" role="alert">
+                {playerError}
+              </p>
+            )}
+            {needsAudioActivation && !isPlaying && (
+              <p className="text-caption text-pixtune-textSecondary" role="status">
+                O áudio deste aparelho precisa de um toque em Play para liberar o som.
+              </p>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void copyDiagnose()}
+              className="w-full rounded-lg border border-pixtune-border bg-pixtune-surfaceElevated/60 px-3 py-1.5 text-caption font-medium text-pixtune-textSecondary transition-colors hover:border-pixtune-border hover:text-white"
+            >
+              {diagCopied ? 'Diagnóstico copiado!' : 'Copiar diagnóstico do player'}
+            </button>
           </div>
 
           {/* Card Regras Rápidas (Página 1 do PDF) */}

@@ -253,6 +253,14 @@ class PlaybackError extends Error {
 
 let tokenCache: { token: string; expiresAt: number } | null = null
 
+/**
+ * AudioContext compartilhado para destravar o áudio no primeiro gesto.
+ * Criar um contexto novo a cada clique (sem fechar) vazava contextos ao longo
+ * da live; alguns aparelhos limitam contextos simultâneos e a inicialização
+ * do áudio degrada. Um único contexto reutilizado evita o vazamento.
+ */
+let sharedAudioContext: AudioContext | null = null
+
 async function fetchSpotifyToken(force = false): Promise<string> {
   if (!force && tokenCache && tokenCache.expiresAt > Date.now() + 60_000) {
     return tokenCache.token
@@ -562,6 +570,8 @@ export function SpotifyAudioProvider({ children }: { children: ReactNode }) {
   const volumeRef = useRef(70)
   const loadedUriRef = useRef<string | null>(null)
   const endedUriRef = useRef<string | null>(null)
+  /** Leituras consecutivas de "fim de faixa" para a mesma URI (anti-falso-positivo). */
+  const endConfirmRef = useRef<{ uri: string; count: number } | null>(null)
   const lastPositionRef = useRef(0)
   const lastDurationRef = useRef(0)
   const syncInFlightRef = useRef(false)
@@ -571,6 +581,10 @@ export function SpotifyAudioProvider({ children }: { children: ReactNode }) {
   const volumeDebounceRef = useRef<number | null>(null)
   const refreshRef = useRef<() => Promise<void>>(async () => {})
   const handleEndedRef = useRef<(trackId?: string) => Promise<void>>(async () => {})
+  const togglePlayRef = useRef<() => Promise<void>>(async () => {})
+  const nextRef = useRef<() => Promise<void>>(async () => {})
+  const previousRef = useRef<() => Promise<void>>(async () => {})
+  const wakeLockRef = useRef<{ release: () => Promise<void> } | null>(null)
   const isMobileRef = useRef(isMobile)
 
   const audioUnlockedRef = useRef(false)
@@ -668,15 +682,16 @@ export function SpotifyAudioProvider({ children }: { children: ReactNode }) {
    * forma de separar DRM de bloqueio de autoplay.
    */
   const activateAudio = useCallback((force = false): Promise<boolean> => {
-    // Tenta também desbloquear o AudioContext nativo do dispositivo
+    // Tenta também desbloquear o AudioContext nativo do dispositivo.
+    // Singleton: criado uma única vez e reutilizado em todos os gestos.
     try {
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
       if (AudioCtx) {
-        const dummyCtx = new AudioCtx()
-        if (dummyCtx.state === 'suspended') {
-          void dummyCtx.resume()
+        sharedAudioContext ??= new AudioCtx()
+        if (sharedAudioContext.state === 'suspended') {
+          void sharedAudioContext.resume()
         }
       }
     } catch {
@@ -804,6 +819,7 @@ export function SpotifyAudioProvider({ children }: { children: ReactNode }) {
         loadedTrackRef.current = null
         loadedUriRef.current = null
         endedUriRef.current = null
+        endConfirmRef.current = null
         startedUriRef.current = null
         lastPositionRef.current = 0
         lastDurationRef.current = 0
@@ -873,6 +889,7 @@ export function SpotifyAudioProvider({ children }: { children: ReactNode }) {
 
       if (changed) {
         endedUriRef.current = null
+        endConfirmRef.current = null
         startedUriRef.current = null
         lastPositionRef.current = 0
         lastDurationRef.current = nextTrack.durationMs ?? 0
@@ -1011,7 +1028,9 @@ export function SpotifyAudioProvider({ children }: { children: ReactNode }) {
     if (!currentUri) return
 
     const stateUri = state.track_window?.current_track?.uri
-    if (stateUri && stateUri !== currentUri) return
+    // Sem URI no estado (comum em leituras atrasadas no Android) não dá para
+    // saber se o fim é desta faixa: ignora em vez de arriscar avançar a fila.
+    if (!stateUri || stateUri !== currentUri) return
 
     const position = state.position
     const duration = state.duration
@@ -1023,6 +1042,7 @@ export function SpotifyAudioProvider({ children }: { children: ReactNode }) {
       lastPositionRef.current >= lastDurationRef.current - 1500
 
     if (!nearEnd && !resetAtEnd) {
+      endConfirmRef.current = null
       lastPositionRef.current = position
       lastDurationRef.current = duration
       return
@@ -1030,6 +1050,14 @@ export function SpotifyAudioProvider({ children }: { children: ReactNode }) {
 
     if (endedUriRef.current === currentUri) return
 
+    // Exige duas leituras consecutivas de fim para a mesma URI: elimina
+    // avanços falsos causados por um único estado atrasado do SDK.
+    const confirm = endConfirmRef.current
+    const count = confirm && confirm.uri === currentUri ? confirm.count + 1 : 1
+    endConfirmRef.current = { uri: currentUri, count }
+    if (count < 2) return
+
+    endConfirmRef.current = null
     endedUriRef.current = currentUri
     lastPositionRef.current = position
     lastDurationRef.current = duration
@@ -1974,6 +2002,114 @@ export function SpotifyAudioProvider({ children }: { children: ReactNode }) {
     markFatalPlayback,
     setNeedsAudioActivation,
   ])
+
+  useEffect(() => {
+    togglePlayRef.current = togglePlay
+  }, [togglePlay])
+
+  useEffect(() => {
+    nextRef.current = next
+  }, [next])
+
+  useEffect(() => {
+    previousRef.current = previous
+  }, [previous])
+
+  /**
+   * Media Session API + Wake Lock (Android):
+   * - expõe metadados e controles (play/pausa/próxima/anterior) na tela de
+   *   bloqueio e na notificação — sem isso, vários OEMs tratam a aba como
+   *   áudio web comum e suspendem/paralisam a reprodução com a tela apagada;
+   * - mantém a tela acordada enquanto toca, evitando a suspensão da aba por
+   *   inatividade em aparelhos com battery saver agressivo.
+   * APIs opcionais: onde não existem, nada muda.
+   */
+  useEffect(() => {
+    const nav = navigator as unknown as {
+      mediaSession?: {
+        metadata: unknown
+        playbackState: string
+        setActionHandler: (action: string, handler: (() => void) | null) => void
+      }
+      wakeLock?: { request: (type: string) => Promise<{ release: () => Promise<void>; addEventListener?: (event: string, cb: () => void) => void }> }
+    }
+    const mediaSession = nav.mediaSession
+    const current = trackRef.current
+
+    if (mediaSession) {
+      if (current && isPlaying) {
+        try {
+          mediaSession.metadata = new MediaMetadata({
+            title: current.title,
+            artist: current.artist || undefined,
+            album: current.album || undefined,
+            artwork: current.artworkUrl
+              ? [{ src: current.artworkUrl, sizes: '512x512', type: 'image/jpeg' }]
+              : undefined,
+          })
+        } catch {
+          // Metadados são opcionais; o controle continua funcionando.
+        }
+      }
+      try {
+        mediaSession.playbackState = isPlaying ? 'playing' : current ? 'paused' : 'none'
+      } catch {
+        // sem suporte
+      }
+      const setHandler = (action: string, handler: () => void) => {
+        try {
+          mediaSession.setActionHandler(action, handler)
+        } catch {
+          // ação não suportada neste navegador
+        }
+      }
+      setHandler('play', () => {
+        if (!isPlayingRef.current) void togglePlayRef.current()
+      })
+      setHandler('pause', () => {
+        if (isPlayingRef.current) void togglePlayRef.current()
+      })
+      setHandler('stop', () => {
+        if (isPlayingRef.current) void togglePlayRef.current()
+      })
+      setHandler('nexttrack', () => void nextRef.current())
+      setHandler('previoustrack', () => void previousRef.current())
+    }
+
+    let cancelled = false
+    const acquireWakeLock = async () => {
+      if (!isPlaying || wakeLockRef.current || document.visibilityState !== 'visible') return
+      const wakeLock = nav.wakeLock
+      if (!wakeLock?.request) return
+      try {
+        const sentinel = await wakeLock.request('screen')
+        if (cancelled) {
+          void sentinel.release().catch(() => {})
+          return
+        }
+        wakeLockRef.current = sentinel
+        sentinel.addEventListener?.('release', () => {
+          if (wakeLockRef.current === sentinel) wakeLockRef.current = null
+        })
+      } catch {
+        // Wake Lock é opcional (permissão/bateria); playback continua sem ele.
+      }
+    }
+    void acquireWakeLock()
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void acquireWakeLock()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+
+    return () => {
+      cancelled = true
+      document.removeEventListener('visibilitychange', onVisible)
+      if (wakeLockRef.current) {
+        void wakeLockRef.current.release().catch(() => {})
+        wakeLockRef.current = null
+      }
+    }
+  }, [isPlaying, track])
 
   const changeVolume = useCallback(
     (value: number) => {

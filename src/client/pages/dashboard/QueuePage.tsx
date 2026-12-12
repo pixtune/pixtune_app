@@ -45,7 +45,30 @@ export function QueuePage() {
     error: playerError,
     accountError,
     needsAudioActivation,
+    diagnose,
   } = useAudioPlayer()
+
+  const [diagCopied, setDiagCopied] = useState(false)
+
+  async function copyDiagnose() {
+    try {
+      const report = await diagnose()
+      try {
+        await navigator.clipboard.writeText(report)
+      } catch {
+        const ta = document.createElement('textarea')
+        ta.value = report
+        document.body.appendChild(ta)
+        ta.select()
+        document.execCommand('copy')
+        ta.remove()
+      }
+      setDiagCopied(true)
+      window.setTimeout(() => setDiagCopied(false), 3000)
+    } catch {
+      // O relatório é apenas diagnóstico; a reprodução continua sem ele.
+    }
+  }
 
   useEffect(() => {
     loadQueue()
@@ -366,16 +389,26 @@ export function QueuePage() {
             <Play className="w-5 h-5 text-pixtune-primary flex-shrink-0 fill-current" />
             <span>O áudio foi pausado pelo navegador móvel. Toque para liberar o som deste aparelho.</span>
           </div>
-          <Button variant="primary" size="sm" onClick={() => void togglePlay()} className="gap-1.5 w-full sm:w-auto font-bold">
-            <Play className="w-4 h-4 fill-current" /> Liberar Som Agora
-          </Button>
+          <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+            <Button variant="primary" size="sm" onClick={() => void togglePlay()} className="gap-1.5 w-full sm:w-auto font-bold">
+              <Play className="w-4 h-4 fill-current" /> Liberar Som Agora
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => void copyDiagnose()} className="w-full sm:w-auto">
+              {diagCopied ? 'Diagnóstico copiado!' : 'Copiar diagnóstico'}
+            </Button>
+          </div>
         </div>
       )}
 
       {playerError && !needsAudioActivation && !/bloqueou o áudio/i.test(playerError) && (
-        <div className="flex items-start gap-2 p-4 rounded-lg border border-pixtune-danger/40 bg-pixtune-danger/10 text-body-sm text-pixtune-danger" role="alert">
-          <AlertCircle className="w-5 h-5 flex-shrink-0" />
-          <span>{playerError || accountError}</span>
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 rounded-lg border border-pixtune-danger/40 bg-pixtune-danger/10 text-body-sm text-pixtune-danger" role="alert">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="w-5 h-5 flex-shrink-0" />
+            <span>{playerError || accountError}</span>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => void copyDiagnose()} className="flex-shrink-0 w-full sm:w-auto">
+            {diagCopied ? 'Diagnóstico copiado!' : 'Copiar diagnóstico'}
+          </Button>
         </div>
       )}
 
