@@ -129,6 +129,20 @@ function connectionErrorStatus(error: unknown): string {
 // Status
 // ---------------------------------------------------------------
 
+/**
+ * Plano derivado do `product` do Spotify:
+ * - 'premium'   -> Premium confirmado;
+ * - qualquer outro valor conhecido ('free', 'open', ...) -> não Premium;
+ * - 'unknown'/ausente (ex.: Development Mode que omite o campo) -> desconhecido.
+ * Nunca afirmar "gratuita" para um plano desconhecido.
+ */
+function planFromProduct(product?: string | null): 'premium' | 'free' | 'unknown' {
+  const value = (product || '').trim().toLowerCase()
+  if (value === 'premium') return 'premium'
+  if (!value || value === 'unknown') return 'unknown'
+  return 'free'
+}
+
 spotify.get('/status', authMiddleware, async (c) => {
   const userId = getUserId(c)
   const integration = await prisma.integration.findUnique({
@@ -136,8 +150,61 @@ spotify.get('/status', authMiddleware, async (c) => {
   })
 
   const meta = parseMetadata(integration?.metadata)
-  const profile = profileFromMetadata(meta)
+  const storedProfile = profileFromMetadata(meta)
   const connected = Boolean(integration?.isActive && integration?.accessToken)
+
+  if (!connected) {
+    return c.json({
+      success: true,
+      data: {
+        configured: isSpotifyConfigured(),
+        redirectUri: spotifyConnectRedirectUri(),
+        connected,
+        profile: null,
+        premium: false,
+        plan: 'unknown' as const,
+        connectedAt: null,
+        scopes: [],
+      },
+    })
+  }
+
+  // O plano salvo no metadata é um retrato do momento da conexão: quem
+  // assina/renova o Premium depois dele continuaria "gratuito" para sempre.
+  // Consultamos o /me ao vivo (com refresh automático em 401) e, quando o
+  // produto muda, atualizamos o retrato para as próximas leituras.
+  let profile = storedProfile
+  let plan = planFromProduct(storedProfile?.product)
+  try {
+    const live = await withSpotifyAccessToken(userId, (token) => fetchSpotifyProfile(token))
+    const livePlan = planFromProduct(live.product)
+    if (livePlan !== 'unknown') {
+      plan = livePlan
+      profile = live
+      if (live.product !== storedProfile?.product) {
+        const nextMeta = { ...meta, profile: live }
+        await prisma.integration
+          .update({
+            where: { id: integration!.id },
+            data: { metadata: JSON.stringify(nextMeta) },
+          })
+          .catch(() => {
+            // Falha ao atualizar o retrato não deve derrubar o status.
+          })
+      }
+    } else if (live.id && storedProfile?.id === live.id) {
+      // Plano desconhecido ao vivo: mantém o retrato, mas adota dados frescos
+      // (nome/país) quando a conta é a mesma.
+      profile = { ...live, product: storedProfile.product }
+    }
+  } catch (error) {
+    // Sem /me ao vivo (rede, rate limit, token revogado), vale o retrato
+    // salvo — nunca derrubar o status por causa da consulta de plano.
+    logEvent('warn', 'spotify.status_profile_refresh_failed', {
+      userId,
+      error: describeError(error),
+    })
+  }
 
   return c.json({
     success: true,
@@ -145,10 +212,11 @@ spotify.get('/status', authMiddleware, async (c) => {
       configured: isSpotifyConfigured(),
       redirectUri: spotifyConnectRedirectUri(),
       connected,
-      profile: connected ? profile : null,
-      premium: connected ? profile?.product === 'premium' : false,
-      connectedAt: connected ? ((meta.connectedAt as string) || null) : null,
-      scopes: connected ? parseScopes(integration?.scopes) : [],
+      profile: profile ?? null,
+      premium: plan === 'premium',
+      plan,
+      connectedAt: (meta.connectedAt as string) || null,
+      scopes: parseScopes(integration?.scopes),
     },
   })
 })

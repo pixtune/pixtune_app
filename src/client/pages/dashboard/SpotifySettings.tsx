@@ -50,6 +50,9 @@ export function SpotifySettings({
   const connected = status?.connected ?? false
   const profile = status?.profile ?? null
   const premium = status?.premium ?? false
+  // 'unknown' = o Spotify não retornou o produto (ex.: Development Mode).
+  // Não afirmar "gratuito" nesse caso: o plano simplesmente não foi verificado.
+  const planUnknown = (status?.plan ?? 'unknown') === 'unknown'
   // O Web Playback SDK precisa destas permissões. Conexões antigas podem ter
   // sido criadas antes de o PixTune pedir `streaming`, e nesse caso o device
   // conecta mas o Spotify recusa o play com 403.
@@ -226,7 +229,9 @@ export function SpotifySettings({
                     {profile
                       ? premium
                         ? 'Spotify Premium'
-                        : 'Spotify gratuito'
+                        : planUnknown
+                          ? 'Plano não verificado'
+                          : 'Spotify gratuito'
                       : 'Plano não verificado'}
                     {profile?.country ? ` • ${profile.country}` : ''}
                   </p>
@@ -237,11 +242,19 @@ export function SpotifySettings({
               </span>
             </div>
 
-            {profile && !premium && (
+            {profile && !premium && !planUnknown && (
               <p className="flex items-start gap-2 rounded-lg border border-pixtune-warning/40 bg-pixtune-warning/10 p-3 text-caption text-pixtune-warning">
                 <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
                 Esta conta não é Premium. O player não vai reproduzir áudio até a conta ser
                 atualizada no Spotify.
+              </p>
+            )}
+
+            {profile && !premium && planUnknown && (
+              <p className="flex items-start gap-2 rounded-lg border border-pixtune-warning/40 bg-pixtune-warning/10 p-3 text-caption text-pixtune-warning">
+                <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
+                Não foi possível verificar o plano desta conta no Spotify. Se você já é
+                Premium, reconecte a conta em Configurações para atualizar a verificação.
               </p>
             )}
 

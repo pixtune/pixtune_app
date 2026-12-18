@@ -1149,7 +1149,12 @@ export function SpotifyAudioProvider({ children }: { children: ReactNode }) {
         }
 
         setSpotifyConnected(true)
-        setAccountError(data.premium ? null : SPOTIFY_PREMIUM_MESSAGE)
+        // Só bloqueia com "não é Premium" quando o plano é confirmadamente
+        // gratuito. Plano desconhecido (o Spotify não retornou o produto) não
+        // deve impedir a tentativa: quem decide é o SDK ao tocar.
+        setAccountError(
+          data.premium || (data.plan ?? 'unknown') === 'unknown' ? null : SPOTIFY_PREMIUM_MESSAGE
+        )
         setError((current) => {
           if (!current) return null
           return /conecte sua conta|não configurado no servidor|não foi possível verificar/i.test(

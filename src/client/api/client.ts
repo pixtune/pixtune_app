@@ -558,6 +558,8 @@ export interface SpotifyStatus {
   connected: boolean
   profile: SpotifyProfile | null
   premium: boolean
+  /** 'unknown' quando o Spotify não retorna o produto (ex.: Development Mode). */
+  plan?: 'premium' | 'free' | 'unknown'
   connectedAt: string | null
   scopes: string[]
 }
