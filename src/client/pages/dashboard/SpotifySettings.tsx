@@ -63,46 +63,6 @@ export function SpotifySettings({
     ? requiredScopes.filter((scope) => !(status?.scopes ?? []).includes(scope))
     : []
 
-  async function handleConnect() {
-    if (busy) return
-    setBusy(true)
-    setFeedback('')
-    try {
-      // Mesma proteção do login: abre a aba no gesto antes do await.
-      const pending = window.open('', '_blank')
-      const res = await apiSpotify.connectUrl().catch((err) => {
-        if (pending && !pending.closed) pending.close()
-        throw err
-      })
-      if (res.success && res.data?.url) {
-        if (pending && !pending.closed) {
-          pending.opener = null
-          pending.location.href = res.data.url
-        } else {
-          navigateToSpotifyStart(res.data.url, () => {
-            setFeedback(
-              'O navegador não abriu a página do Spotify. Se você abriu o PixTune dentro de outro app (Instagram, WhatsApp etc.), abra o link no Chrome e tente de novo.'
-            )
-          })
-        }
-        return
-      }
-      if (pending && !pending.closed) pending.close()
-      setFeedback(res.error?.message || 'Não foi possível iniciar a conexão com o Spotify.')
-    } catch (err) {
-      const message = isNetworkError(err)
-        ? 'Não foi possível falar com a API. Verifique VITE_API_URL, CORS e se a API está online.'
-        : isEmbeddedWebView()
-          ? 'Este navegador embutido não permite o login com o Spotify. Abra o PixTune no Chrome (ou outro navegador) e tente de novo.'
-          : err instanceof Error
-            ? err.message
-            : 'Não foi possível iniciar a conexão com o Spotify.'
-      setFeedback(message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
   async function handleRefresh() {
     if (busy) return
     setBusy(true)
@@ -389,14 +349,14 @@ export function SpotifySettings({
           </div>
         ) : (
           <div className="space-y-4">
-            <Button
-              variant="primary"
-              onClick={() => void handleConnect()}
-              disabled={busy}
-              className="w-full"
+            {/* Link direto (GET): o servidor cria o cookie nonce e redireciona
+                ao Spotify na mesma navegação — sem fetch/popup no cliente. */}
+            <a
+              href="/api/spotify/connect"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-pixtune-primary to-pixtune-cyan px-4 py-2.5 text-body-sm font-semibold text-pixtune-black shadow-glow-green transition-all hover:brightness-105 active:scale-[0.98]"
             >
-              <Music className="w-4 h-4 mr-2" /> Conectar conta do Spotify
-            </Button>
+              <Music className="h-4 w-4" /> Conectar conta do Spotify
+            </a>
             <p className="text-caption text-pixtune-textMuted">
               Você será redirecionado para a tela de consentimento oficial do Spotify. O PixTune
               guarda o refresh token apenas no servidor e usa o access token de curta duração no

@@ -270,6 +270,42 @@ spotify.post('/connect-url', authMiddleware, (c) => {
   })
 })
 
+/**
+ * Entrada direta por link (GET) para conectar a conta (usuário logado).
+ * Cria a tentativa + cookie nonce e redireciona ao Spotify na mesma
+ * navegação — sem fetch/popup no cliente. A sessão é resolvida aqui.
+ */
+spotify.get('/connect', async (c) => {
+  if (!isSpotifyConfigured()) {
+    return c.redirect(appUrl('/settings?section=spotify&spotify=not_configured'))
+  }
+
+  const sessionUser = await resolveSessionUser(c)
+  if (!sessionUser) {
+    return c.redirect(appUrl('/login?spotify=session'))
+  }
+
+  const { attemptId, nonce } = createOAuthAttempt()
+  const oauthState = signOAuthState({
+    kind: 'spotify',
+    flow: 'connect',
+    attemptId,
+    nonce,
+    userId: sessionUser.id,
+  })
+  setCookie(c, oauthNonceCookieName(attemptId), nonce, oauthCookieOptions())
+
+  logEvent('info', 'spotify.connect_direct', {
+    userId: sessionUser.id,
+    cookieSecure: isProduction(),
+    redirectUri: spotifyConnectRedirectUri(),
+  })
+
+  return c.redirect(
+    buildSpotifyAuthUrl({ state: oauthState, redirectUri: spotifyConnectRedirectUri() })
+  )
+})
+
 spotify.get('/start', async (c) => {
   const startToken = c.req.query('ct')
   const state = startToken ? verifyOAuthState(startToken) : null

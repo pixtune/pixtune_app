@@ -172,6 +172,29 @@ auth.post('/spotify/connect-url', async (c) => {
   })
 })
 
+/**
+ * Entrada direta por link (GET): o botão "Entrar com Spotify" é uma âncora
+ * para esta rota. Cria a tentativa + cookie nonce e redireciona ao Spotify
+ * na mesma navegação — sem fetch, sem popup e sem depender de gesto/JS no
+ * cliente (que falhava silenciosamente em vários navegadores móveis).
+ */
+auth.get('/spotify/login', (c) => {
+  if (!isSpotifyConfigured()) {
+    return c.redirect(appUrl('/login?spotify=not_configured'))
+  }
+
+  const { attemptId, nonce } = createOAuthAttempt()
+  const oauthState = signOAuthState({ kind: 'spotify', flow: 'login', attemptId, nonce })
+  setCookie(c, oauthNonceCookieName(attemptId), nonce, oauthCookieOptions())
+
+  logEvent('info', 'auth.spotify_login_direct', {
+    cookieSecure: isProduction(),
+    redirectUri: getSpotifyConfig()?.redirectUri,
+  })
+
+  return c.redirect(buildSpotifyAuthUrl({ state: oauthState }))
+})
+
 auth.get('/spotify/start', (c) => {
   const startToken = c.req.query('ct')
   const state = startToken ? verifyOAuthState(startToken) : null

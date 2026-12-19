@@ -5,12 +5,7 @@ import { useSearchParams } from 'next/navigation'
 import { Button } from '@client/components/ui/Button'
 import { Logo } from '@client/components/ui/Logo'
 import { Loader2, Music, ArrowLeft, Sparkles } from 'lucide-react'
-import {
-  apiAuth,
-  isNetworkError,
-  isEmbeddedWebView,
-  navigateToSpotifyStart,
-} from '@client/api/client'
+import { apiAuth } from '@client/api/client'
 import { useAuth } from '@client/contexts/AuthContext'
 import Link from 'next/link'
 
@@ -64,48 +59,13 @@ function LoginForm() {
     }
   }
 
-  async function handleSpotifyLogin() {
-    if (isConnecting) return
+  // O botão abaixo é uma âncora direta para /api/auth/spotify/login: o
+  // servidor cria o cookie nonce e redireciona ao Spotify na mesma
+  // navegação. Nada de fetch/popup/gesto no cliente — era esse caminho
+  // indireto que falhava silenciosamente em navegadores móveis.
+  function handleSpotifyLogin() {
     setIsConnecting(true)
     setErrorMessage(null)
-
-    try {
-      // Abre a aba já no clique (gesto do usuário) antes de qualquer await:
-      // em vários navegadores móveis, navegar depois da resposta é tratado
-      // como navegação automática e silenciosamente ignorado — o sintoma
-      // "clico e nada acontece, nem chega ao Spotify".
-      const pending = window.open('', '_blank')
-      const res = await apiAuth.connectUrl().catch((err) => {
-        if (pending && !pending.closed) pending.close()
-        throw err
-      })
-      if (res.success && res.data?.url) {
-        if (pending && !pending.closed) {
-          pending.opener = null
-          pending.location.href = res.data.url
-        } else {
-          navigateToSpotifyStart(res.data.url, () => {
-            setErrorMessage(
-              'O navegador não abriu a página do Spotify. Se você abriu o PixTune dentro de outro app (Instagram, WhatsApp etc.), abra o link no Chrome e tente de novo.'
-            )
-          })
-        }
-        return
-      }
-      if (pending && !pending.closed) pending.close()
-      setErrorMessage(res.error?.message || 'Não foi possível iniciar a conexão com o Spotify.')
-    } catch (err) {
-      const message = isNetworkError(err)
-        ? 'Não foi possível conectar com o servidor. Verifique a conexão com a internet.'
-        : isEmbeddedWebView()
-          ? 'Este navegador embutido não permite o login com o Spotify. Abra o PixTune no Chrome (ou outro navegador) e tente de novo.'
-          : err instanceof Error
-            ? err.message
-            : 'Não foi possível iniciar a conexão com o Spotify.'
-      setErrorMessage(message)
-    } finally {
-      setIsConnecting(false)
-    }
   }
 
   return (
@@ -146,27 +106,17 @@ function LoginForm() {
 
       <div className="space-y-4 pt-1">
         {/* Botão Oficial Spotify idêntico ao protótipo */}
-        <button
-          type="button"
-          className="w-full h-13 py-3.5 px-6 rounded-full bg-[#1ED760] hover:bg-[#1fdf64] active:scale-[0.99] transition-all text-black font-bold text-[0.95rem] shadow-lg shadow-[#1ED760]/20 flex items-center justify-center gap-3 disabled:opacity-60 disabled:cursor-not-allowed"
-          onClick={() => void handleSpotifyLogin()}
-          disabled={isConnecting}
+        <a
+          href="/api/auth/spotify/login"
+          onClick={handleSpotifyLogin}
+          className="w-full h-13 py-3.5 px-6 rounded-full bg-[#1ED760] hover:bg-[#1fdf64] active:scale-[0.99] transition-all text-black font-bold text-[0.95rem] shadow-lg shadow-[#1ED760]/20 flex items-center justify-center gap-3"
         >
-          {isConnecting ? (
-            <>
-              <Loader2 className="h-5 w-5 animate-spin" />
-              <span>Conectando...</span>
-            </>
-          ) : (
-            <>
-              {/* Ícone Spotify oficial em SVG */}
-              <svg className="w-5 h-5 fill-current" viewBox="0 0 24 24">
+          <>
+<svg className="w-5 h-5 fill-current" viewBox="0 0 24 24">
                 <path d="M12 0C5.373 0 0 5.373 0 12s5.373 12 12 12 12-5.373 12-12S18.627 0 12 0zm5.498 17.306c-.215.353-.676.466-1.028.25-2.825-1.727-6.381-2.118-10.57-1.16-.402.093-.805-.16-.897-.562-.093-.403.16-.805.562-.898 4.587-1.047 8.52-.598 11.685 1.341.352.216.465.677.248 1.029zm1.467-3.26c-.27.44-.847.58-1.287.31-3.233-1.987-8.163-2.56-11.986-1.4-1.498-.5-.99-1.285-.502-1.498.49-.214 1.285.5 1.498.502 4.372-1.326 9.805-.688 13.486 1.576.44.27.58.847.31 1.287l-.02.025zm.126-3.41c-3.877-2.302-10.279-2.514-13.98-1.39-.594.18-1.223-.153-1.403-.746-.18-.594.153-1.223.746-1.404 4.256-1.292 11.328-1.043 15.795 1.61.536.318.71 1.01.392 1.547-.317.536-1.01.71-1.55.383z" />
               </svg>
-              <span>Entrar com Spotify</span>
-            </>
-          )}
-        </button>
+<span>Entrar com Spotify</span>
+</></a>
 
         {/* Divisor Visual */}
         <div className="relative py-1">
