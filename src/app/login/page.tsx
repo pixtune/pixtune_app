@@ -5,7 +5,12 @@ import { useSearchParams } from 'next/navigation'
 import { Button } from '@client/components/ui/Button'
 import { Logo } from '@client/components/ui/Logo'
 import { Loader2, Music, ArrowLeft, Sparkles } from 'lucide-react'
-import { apiAuth, isNetworkError } from '@client/api/client'
+import {
+  apiAuth,
+  isNetworkError,
+  isEmbeddedWebView,
+  navigateToSpotifyStart,
+} from '@client/api/client'
 import { useAuth } from '@client/contexts/AuthContext'
 import Link from 'next/link'
 
@@ -65,18 +70,38 @@ function LoginForm() {
     setErrorMessage(null)
 
     try {
-      const res = await apiAuth.connectUrl()
+      // Abre a aba já no clique (gesto do usuário) antes de qualquer await:
+      // em vários navegadores móveis, navegar depois da resposta é tratado
+      // como navegação automática e silenciosamente ignorado — o sintoma
+      // "clico e nada acontece, nem chega ao Spotify".
+      const pending = window.open('', '_blank')
+      const res = await apiAuth.connectUrl().catch((err) => {
+        if (pending && !pending.closed) pending.close()
+        throw err
+      })
       if (res.success && res.data?.url) {
-        window.location.href = res.data.url
+        if (pending && !pending.closed) {
+          pending.opener = null
+          pending.location.href = res.data.url
+        } else {
+          navigateToSpotifyStart(res.data.url, () => {
+            setErrorMessage(
+              'O navegador não abriu a página do Spotify. Se você abriu o PixTune dentro de outro app (Instagram, WhatsApp etc.), abra o link no Chrome e tente de novo.'
+            )
+          })
+        }
         return
       }
+      if (pending && !pending.closed) pending.close()
       setErrorMessage(res.error?.message || 'Não foi possível iniciar a conexão com o Spotify.')
     } catch (err) {
       const message = isNetworkError(err)
         ? 'Não foi possível conectar com o servidor. Verifique a conexão com a internet.'
-        : err instanceof Error
-          ? err.message
-          : 'Não foi possível iniciar a conexão com o Spotify.'
+        : isEmbeddedWebView()
+          ? 'Este navegador embutido não permite o login com o Spotify. Abra o PixTune no Chrome (ou outro navegador) e tente de novo.'
+          : err instanceof Error
+            ? err.message
+            : 'Não foi possível iniciar a conexão com o Spotify.'
       setErrorMessage(message)
     } finally {
       setIsConnecting(false)

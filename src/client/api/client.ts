@@ -62,6 +62,42 @@ export function isUnauthorized(error: unknown): boolean {
   return error instanceof Error && (error as ApiError).status === 401
 }
 
+/**
+ * Navegadores embutidos (WebView de Instagram/WhatsApp/TikTok e afins) são a
+ * causa nº 1 de "clicar em Entrar e nada acontecer" no celular: eles bloqueiam
+ * a navegação para fora do app e/ou não enviam cookies first-party do OAuth.
+ */
+export function isEmbeddedWebView(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const ua = navigator.userAgent || ''
+  if (/\bwv\b|WebView/i.test(ua)) return true
+  return /Instagram|FBAN|FBAV|TikTok|Musical\.ly|Snapchat|Twitter|LinkedInApp/i.test(ua)
+}
+
+/**
+ * Navega para a autorização do Spotify mantendo o clique como gesto: abre a
+ * aba de forma síncrona (antes do await) e redireciona a janela atual quando
+ * a resposta chega. Se o navegador continuar nesta página (popup bloqueado ou
+ * WebView embutido), cai para `window.location` e avisa via `onBlocked`.
+ */
+export function navigateToSpotifyStart(
+  url: string,
+  onBlocked?: () => void
+): void {
+  const opened = window.open(url, '_blank', 'noopener')
+  if (opened) {
+    // A aba abriu: devolve o foco ao login quando o usuário voltar.
+    try {
+      opened.opener = null
+    } catch {
+      // sem suporte
+    }
+    return
+  }
+  window.location.href = url
+  window.setTimeout(() => onBlocked?.(), 1200)
+}
+
 async function request<T = unknown>(
   path: string,
   options: RequestInit = {}
